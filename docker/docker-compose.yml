@@ -1,0 +1,71 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: vpn_postgres
+    environment:
+      POSTGRES_USER: ${DB_USER:-vpnuser}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-vpnpassword}
+      POSTGRES_DB: ${DB_NAME:-vpndb}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-vpnuser}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - vpn_network
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: vpn_api
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-vpnuser}
+      DB_PASSWORD: ${DB_PASSWORD:-vpnpassword}
+      DB_NAME: ${DB_NAME:-vpndb}
+      JWT_SECRET: ${JWT_SECRET:-change-this-secret-in-production}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-32-byte-hex-key-for-aes-256-gcm}
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      WIREGUARD_SUBNET: ${WIREGUARD_SUBNET:-10.8.0.0/24}
+      WIREGUARD_SERVER_PUBLIC_KEY: ${WG_PUBLIC_KEY:-}
+      WIREGUARD_ENDPOINT: ${WG_ENDPOINT:-localhost:51820}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - vpn_network
+    restart: unless-stopped
+
+  # Опциональный pgAdmin для визуального управления БД
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: vpn_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@vpn.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - vpn_network
+    profiles:
+      - tools
+
+volumes:
+  postgres_data:
+
+networks:
+  vpn_network:
+    driver: bridge
